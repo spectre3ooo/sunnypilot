@@ -35,7 +35,7 @@ class TestReversalsDoNotSpanGaps(unittest.TestCase):
     def test_gap_spanning_pair_is_rejected(self):
         t, tq, mask = self._trace()
         durations, transits, pairs = _reversals(t, tq, mask)
-        self.assertEqual(durations, [], "bends separated by out-of-band frames "
+        self.assertEqual(durations, [], "bends separated by out-of-band frames " +
                                         "must not form a reversal")
         self.assertEqual(transits, [])
         self.assertEqual(pairs, [])

@@ -8,7 +8,8 @@ derived envelope in Phase 2) depends on that split.
 The key comparison needs no new telemetry:
   carControl.actuators.torque        -> what the controller ASKED for (unlimited)
   carOutput.actuatorsOutput.torque   -> what the Python limiter LET THROUGH
-Frames where they differ are limited; if the output is pinned at +/-1.0 the cap binds,
+Frames where they differ are limited
+if the output is pinned at +/-1.0 the cap binds,
 otherwise the rate does.
 
 Usage:
@@ -17,7 +18,6 @@ Usage:
 import argparse
 import collections
 import csv
-import json
 import os
 import sys
 from dataclasses import dataclass, field
@@ -94,7 +94,8 @@ def _clearance(mv):
     lies on that same side, chosen by sign rather than by array index.
 
     Returns (min_clearance, clearance_at_x0, used_road_edge). Positive clearance
-    means the path is inside the boundary; negative means it has crossed it.
+    means the path is inside the boundary
+    negative means it has crossed it.
     """
     k = mv.action.desiredCurvature
     if abs(k) < CURVE_K:
@@ -163,8 +164,8 @@ def _clearance(mv):
 def load(path):
     s = Seg(name=os.path.basename(os.path.dirname(path)))
     cp = CANParser(DBC, [("LKAS", 100)], 0)
-    cur = dict(v=0.0, angle=0.0, eps=0.0, pressed=False, fault=False,
-               asked=0.0, lat_active=False, des=0.0, act=0.0, sat=False)
+    cur = {"v": 0.0, "angle": 0.0, "eps": 0.0, "pressed": False, "fault": False,
+           "asked": 0.0, "lat_active": False, "des": 0.0, "act": 0.0, "sat": False}
     t0 = None
     for m in LogReader(path):
         w = m.which()
@@ -186,12 +187,17 @@ def load(path):
             if t0 is None:
                 t0 = mono
             s.t.append((mono - t0) / 1e9)
-            s.v.append(cur["v"]); s.asked.append(cur["asked"])
+            s.v.append(cur["v"])
+            s.asked.append(cur["asked"])
             s.got.append(m.carOutput.actuatorsOutput.torque)
-            s.lat_active.append(cur["lat_active"]); s.pressed.append(cur["pressed"])
-            s.angle.append(cur["angle"]); s.eps.append(cur["eps"])
-            s.fault_tmp.append(cur["fault"]); s.des_acc.append(cur["des"])
-            s.act_acc.append(cur["act"]); s.saturated.append(cur["sat"])
+            s.lat_active.append(cur["lat_active"])
+            s.pressed.append(cur["pressed"])
+            s.angle.append(cur["angle"])
+            s.eps.append(cur["eps"])
+            s.fault_tmp.append(cur["fault"])
+            s.des_acc.append(cur["des"])
+            s.act_acc.append(cur["act"])
+            s.saturated.append(cur["sat"])
         elif w == "modelV2":
             if t0 is None:
                 continue
@@ -292,7 +298,7 @@ def _reversals(t, tq, mask):
         i = max(j, i + 1)
 
     out, trans, pairs = [], [], []
-    for a, b in zip(bends, bends[1:]):
+    for a, b in zip(bends, bends[1:], strict=False):
         if a[0] == b[0]:
             continue
         # every frame between the two bends must still be in the band
@@ -308,8 +314,10 @@ def _reversals(t, tq, mask):
 def metrics(s):
     """Per-band and whole-segment metrics. Only frames with lateral control active
     are counted -- the limiter does nothing when openpilot is not steering."""
-    t = np.array(s.t); v = np.array(s.v)
-    asked = np.array(s.asked); got = np.array(s.got)
+    t = np.array(s.t)
+    v = np.array(s.v)
+    asked = np.array(s.asked)
+    got = np.array(s.got)
     active = np.array(s.lat_active, dtype=bool)
     rows = []
     pooled = {}
@@ -333,12 +341,11 @@ def metrics(s):
                                          "n_frames": 0, "n_limited": 0,
                                          "n_cap": 0, "n_rate": 0, "revs": [], "trans": []})
         if n == 0:
-            rows.append({**row, **{k: "" for k in (
-                "frac_limited", "frac_cap_limited", "frac_rate_limited",
-                "rate_share_of_limited", "p95_track_err", "peak_err_2nd_bend",
-                "frac_saturated", "n_faults", "n_interventions",
-                "n_reversals", "median_reversal_s", "median_transition_s", "max_abs_angle",
-                "n_cuts", "min_clearance_m", "frac_edge_bound")}})
+            rows.append({**row, **dict.fromkeys((
+                "frac_limited", "frac_cap_limited", "frac_rate_limited", "rate_share_of_limited",
+                "p95_track_err", "peak_err_2nd_bend", "frac_saturated", "n_faults", "n_interventions",
+                "n_reversals", "median_reversal_s", "median_transition_s", "max_abs_angle", "n_cuts",
+                "min_clearance_m", "frac_edge_bound"), "")})
             continue
         pool["n_frames"] += n
         pool["n_limited"] += int(limited[band].sum())
@@ -406,7 +413,7 @@ def cut_report(segs):
     tot = ok = 0
     lens, held, dips = [], 0, []
     for s in segs:
-        for ang, ln, h, d in zip(s.cut_angle, s.cut_len, s.cut_tq_held, s.cut_eps_dip):
+        for ang, ln, h, d in zip(s.cut_angle, s.cut_len, s.cut_tq_held, s.cut_eps_dip, strict=False):
             tot += 1
             if abs(ang) >= 85.0:
                 ok += 1
@@ -445,7 +452,7 @@ def main():
                 acc[k].extend(d[k])
             for k in ("n_frames", "n_limited", "n_cap", "n_rate"):
                 acc[k] += d[k]
-        print(f"  [{i}/{len(args.rlogs)}] {s.name}: {len(s.t)} frames, "
+        print(f"  [{i}/{len(args.rlogs)}] {s.name}: {len(s.t)} frames, " +
               f"{len(s.cut_idx)} cuts", file=sys.stderr)
 
     if not all_rows:
@@ -464,11 +471,11 @@ def main():
         fh.write("# Lateral limit baseline\n\n")
         fh.write(f"Segments: {len(segs)}\n\n")
         fh.write("## Which limit binds, by speed band\n\n")
-        fh.write("All figures are POOLED over segments, not averages of per-segment\n"
-                 "values: a frame-weighted mean of per-segment p95s is not the p95 of\n"
-                 "the combined sample, and a rate share must be weighted by limited\n"
+        fh.write("All figures are POOLED over segments, not averages of per-segment\n" +
+                 "values: a frame-weighted mean of per-segment p95s is not the p95 of\n" +
+                 "the combined sample, and a rate share must be weighted by limited\n" +
                  "frames rather than total frames.\n\n")
-        fh.write("| band | frames | frac limited | cap | rate | rate share | "
+        fh.write("| band | frames | frac limited | cap | rate | rate share | " +
                  "p95 err | 2nd-bend peak | reversals | median rev s | median transit s |\n")
         fh.write("|---|---|---|---|---|---|---|---|---|---|---|\n")
         for label, _, _ in BANDS + [("all", 0, 0)]:
@@ -480,16 +487,16 @@ def main():
             pk = [float(r["peak_err_2nd_bend"]) for r in rs
                   if r["peak_err_2nd_bend"] != ""]
             fh.write(
-                f"| {label} | {nf} | {d['n_limited']/nf:.3f} | "
-                f"{d['n_cap']/nf:.3f} | {d['n_rate']/nf:.3f} | "
-                f"{(d['n_rate']/d['n_limited'] if d['n_limited'] else 0):.2f} | "
-                f"{(np.percentile(d['err'], 95) if d['err'] else 0):.3f} | "
-                f"{(max(pk) if pk else 0):.3f} | {len(d['revs'])} | "
-                f"{(np.median(d['revs']) if d['revs'] else 0):.2f} | "
+                f"| {label} | {nf} | {d['n_limited']/nf:.3f} | " +
+                f"{d['n_cap']/nf:.3f} | {d['n_rate']/nf:.3f} | " +
+                f"{(d['n_rate']/d['n_limited'] if d['n_limited'] else 0):.2f} | " +
+                f"{(np.percentile(d['err'], 95) if d['err'] else 0):.3f} | " +
+                f"{(max(pk) if pk else 0):.3f} | {len(d['revs'])} | " +
+                f"{(np.median(d['revs']) if d['revs'] else 0):.2f} | " +
                 f"{(np.median(d['trans']) if d['trans'] else 0):.2f} |\n")
 
         fh.write("\n## Inside-cutting clearance (pooled)\n\n")
-        fh.write("| band | curve frames | median | p5 | worst | frames crossing | "
+        fh.write("| band | curve frames | median | p5 | worst | frames crossing | " +
                  "road edge used |\n")
         fh.write("|---|---|---|---|---|---|---|\n")
         for label, _, _ in BANDS:
@@ -498,19 +505,19 @@ def main():
                 continue
             c = np.array(d["clear"])
             e = np.array(d["edge"]) if d["edge"] else np.array([0.0])
-            fh.write(f"| {label} | {len(c)} | {np.median(c):+.2f} m | "
-                     f"{np.percentile(c, 5):+.2f} m | {c.min():+.2f} m | "
+            fh.write(f"| {label} | {len(c)} | {np.median(c):+.2f} m | " +
+                     f"{np.percentile(c, 5):+.2f} m | {c.min():+.2f} m | " +
                      f"{int((c < 0).sum())} | {e.mean():.0%} |\n")
-        fh.write(f"\n## Steer-request cuts (plan section 5)\n\n")
+        fh.write("\n## Steer-request cuts (plan section 5)\n\n")
         fh.write(f"- cut events: {tot}\n")
         fh.write(f"- at |steeringAngleDeg| >= 85: {ok}/{tot}\n")
         fh.write(f"- cut durations (frames): {dict(collections.Counter(lens))}\n")
         fh.write(f"- torque value held (not zeroed) through cut: {held}/{tot}\n")
         if dips:
-            fh.write(f"- steeringTorqueEps swing in 150 ms after cut: "
+            fh.write("- steeringTorqueEps swing in 150 ms after cut: " +
                      f"median {float(np.median(dips)):.1f}, max {max(dips):.1f}\n")
-        fh.write(f"- ACCEPTANCE {'PASS' if tot == ok and tot > 0 else 'FAIL'}: "
-                 f"cuts occur only above 85 deg\n")
+        fh.write(f"- ACCEPTANCE {'PASS' if tot == ok and tot > 0 else 'FAIL'}: " +
+                 "cuts occur only above 85 deg\n")
     print(f"wrote {csv_path}\nwrote {md}", file=sys.stderr)
     return 0
 

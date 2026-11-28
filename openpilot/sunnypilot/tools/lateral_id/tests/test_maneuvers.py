@@ -10,7 +10,6 @@ import unittest
 import numpy as np
 
 from opendbc.car.lateral import MAX_LATERAL_ACCEL, MAX_LATERAL_JERK
-from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.tools.lateral_id.maneuvers import (
     MANEUVERS, SPEEDS_MPH, _amp_for_freq, _chirp_action, _triangle_action,
