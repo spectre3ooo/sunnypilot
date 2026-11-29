@@ -65,6 +65,15 @@ def _prop(ifaces: dict, iface: str, name: str, default=None):
   return ifaces.get(iface, {}).get(name, (None, default))[1]
 
 
+def _peer_suffixes(value) -> tuple[str, ...]:
+  # IcpBlePeers: comma-separated addresses of in-car ICP devices sharing this adapter, e.g. "9C:9D:07:DB:B6:75"
+  if isinstance(value, bytes):
+    value = value.decode(errors="ignore")
+  if not isinstance(value, str):
+    return ()
+  return tuple("/dev_" + a.strip().upper().replace(":", "_") for a in value.split(",") if a.strip())
+
+
 class BluetoothManager:
   def __init__(self, on_write: Callable[[str, bytes, int], None], on_disconnect: Callable[[str], None] | None = None,
                on_tick: Callable[[], None] | None = None,
@@ -89,6 +98,14 @@ class BluetoothManager:
     self._failed_step: str | None = None
     self._last_reconcile = 0.0
     self._last_tick = 0.0
+
+  def _icp_peers(self) -> tuple[str, ...]:
+    return _peer_suffixes(self._params.get("IcpBlePeers"))
+
+  @staticmethod
+  def _is_peer(path: str, peers: tuple[str, ...]) -> bool:
+    # ICP devices use the adapter for their own links: never count, disconnect or remove them
+    return path.endswith(peers) if peers else False
 
   @property
   def ready(self) -> bool:
@@ -238,7 +255,9 @@ class BluetoothManager:
       # no answer says nothing about the adapter: forgetting it here would make the teardown skip the power-off
       return
     objects = reply[0]
-    self._set_connected(frozenset(path for path, ifaces in objects.items() if _prop(ifaces, DEVICE_IFACE, "Connected")))
+    peers = self._icp_peers()
+    self._set_connected(frozenset(path for path, ifaces in objects.items()
+                                  if _prop(ifaces, DEVICE_IFACE, "Connected") and not self._is_peer(path, peers)))
     adapter = next((path for path, ifaces in objects.items() if GATT_MANAGER_IFACE in ifaces and ADVERTISING_MANAGER_IFACE in ifaces), None)
 
     if self._connected and self._has_active_session is not None and not self._has_active_session():
@@ -270,13 +289,14 @@ class BluetoothManager:
 
   def _setup(self, adapter: str, objects: dict):
     self._unregister(adapter)
+    peers = self._icp_peers()
     for path, ifaces in objects.items():
-      if _prop(ifaces, DEVICE_IFACE, "Connected"):
+      if _prop(ifaces, DEVICE_IFACE, "Connected") and not self._is_peer(path, peers):
         cloudlog.warning(f"bluetooth: disconnecting leftover {path} before setup")
         self._call(new_method_call(DBusAddress(path, BLUEZ, DEVICE_IFACE), "Disconnect"))
     adapter_address = DBusAddress(adapter, BLUEZ, ADAPTER_IFACE)
     props = Properties(adapter_address)
-    paired = [path for path, ifaces in objects.items() if _prop(ifaces, DEVICE_IFACE, "Paired")]
+    paired = [path for path, ifaces in objects.items() if _prop(ifaces, DEVICE_IFACE, "Paired") and not self._is_peer(path, peers)]
     steps = (
       # never advertise while bondable: phones authenticate in the app layer
       ("Pairable", props.set("Pairable", "b", False)),
@@ -428,7 +448,8 @@ class Daemon:
     self._act(self._engine.tick(now))
 
     phones = grant_count()
-    enabled = allowed and (window.active or phones >= 1)
+    # IcpBleEnabled keeps the adapter up for the in-car ICP agent (its own GATT service and links) with no phone
+    enabled = allowed and (window.active or phones >= 1 or params.get_bool("IcpBleEnabled"))
     bt.set_enabled(enabled)
     if not enabled or bt.ready:
       self._retry_at = None
