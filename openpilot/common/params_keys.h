@@ -157,6 +157,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BlinkerPauseLateralControl", {PERSISTENT | BACKUP, INT, "0"}},
     {"BluetoothAllowed", {PERSISTENT, BOOL, "1"}},
     {"BluetoothEnabled", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"IcpBleEnabled", {PERSISTENT, BOOL, "0"}},
+    {"IcpBlePeers", {PERSISTENT, STRING, ""}},
     {"Brightness", {PERSISTENT | BACKUP, INT, "0"}},
     {"CarList", {PERSISTENT, JSON}},
     {"CarParamsSP", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BYTES}},

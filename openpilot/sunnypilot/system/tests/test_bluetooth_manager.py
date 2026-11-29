@@ -667,3 +667,68 @@ class TestDaemon(OpenpilotTestCase):
     assert manager.call_count == 3
     assert manager.return_value.run.call_count == 3
     assert params.puts == [cp.WINDOW_KEY, bm.STATUS_KEY]
+
+
+PEER = ADAPTER + "/dev_9C_9D_07_DB_B6_75"  # an in-car ICP device (the dashcam) sharing the adapter
+
+
+class TestIcp(OpenpilotTestCase):
+  def test_peer_addresses_are_normalised(self):
+    assert bm._peer_suffixes(" 9c:9d:07:db:b6:75 ,, 4A:3B:2C:1D:0E:0F") == ("/dev_9C_9D_07_DB_B6_75", "/dev_4A_3B_2C_1D_0E_0F")
+    assert bm._peer_suffixes(b"9C:9D:07:DB:B6:75") == ("/dev_9C_9D_07_DB_B6_75",)
+    assert bm._peer_suffixes(None) == ()
+    assert bm._peer_suffixes("") == ()
+
+  def test_peer_is_not_counted_as_a_phone(self, mocker):
+    manager, bus = make_ready(mocker)
+    manager._params.data["IcpBlePeers"] = "9c:9d:07:db:b6:75"
+    bus.devices[PEER] = {"Connected": True, "Paired": False}
+    bus.devices[DEVICE] = {"Connected": True, "Paired": False}
+    manager._reconcile()
+
+    assert manager.connected == {DEVICE}
+    assert manager.ready
+
+  def test_setup_leaves_peers_connected_and_known(self, mocker):
+    manager, bus = make(mocker)
+    manager._params.data["IcpBlePeers"] = "9C:9D:07:DB:B6:75"
+    bus.devices[PEER] = {"Connected": True, "Paired": True}
+    bus.devices[DEVICE] = {"Connected": True, "Paired": True}
+    manager.set_enabled(True)
+    manager._reconcile()
+
+    assert manager.ready
+    assert disconnects(bus) == [DEVICE]
+    assert list(bus.devices) == [PEER]
+
+  def test_stale_cleanup_spares_peers(self, mocker):
+    manager, bus = make_ready(mocker)
+    manager._has_active_session = lambda: False
+    manager._params.data["IcpBlePeers"] = "9C:9D:07:DB:B6:75"
+    bus.devices[PEER] = {"Connected": True, "Paired": False}
+    now = [1000.0]
+    mocker.patch.object(bm.time, "monotonic", side_effect=lambda: now[0])
+    manager._reconcile()
+    now[0] += 20.0
+    manager._reconcile()
+    assert disconnects(bus) == []
+
+    bus.devices[DEVICE] = {"Connected": True, "Paired": False}
+    manager._reconcile()
+    now[0] += 20.0
+    manager._reconcile()
+    assert disconnects(bus) == [DEVICE]
+
+  def test_icp_keeps_bluetooth_on_without_a_phone(self, mocker):
+    daemon, params, bt = make_daemon(mocker, IcpBleEnabled=True)
+    daemon.step(100.0)
+    bt.set_enabled.assert_called_with(True)
+
+    params.data["BluetoothAllowed"] = False
+    daemon.step(101.0)
+    bt.set_enabled.assert_called_with(False)
+
+  def test_icp_off_by_default(self, mocker):
+    daemon, params, bt = make_daemon(mocker)
+    daemon.step(100.0)
+    bt.set_enabled.assert_called_with(False)
