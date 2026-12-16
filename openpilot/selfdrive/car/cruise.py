@@ -142,7 +142,8 @@ class VCruiseHelper(VCruiseHelperSP):
     if self.CP.pcmCruise:
       return
 
-    if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_initialized:
+    # cancel resumes on cars where it is a pause/resume button (sunnypilot/selfdrive/car/stock_cruise_buttons.py)
+    if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise, ButtonType.cancel) for b in CS.buttonEvents) and self.v_cruise_initialized:
       self.v_cruise_kph = self.v_cruise_kph_last
     else:
       self.v_cruise_kph = int(round(np.clip(max(CS.vEgo * CV.MS_TO_KPH, initial_speed), V_CRUISE_INITIAL, V_CRUISE_MAX)))

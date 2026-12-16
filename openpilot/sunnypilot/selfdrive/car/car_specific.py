@@ -11,6 +11,7 @@ from opendbc.car import structs
 
 from opendbc.car.chrysler.values import RAM_DT
 from openpilot.selfdrive.selfdrived.events import Events
+from openpilot.sunnypilot.selfdrive.car.stock_cruise_buttons import StockCruiseButtons
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 
 EventName = log.OnroadEvent.EventName
@@ -25,8 +26,9 @@ class CarSpecificEventsSP:
 
     self.low_speed_alert = False
     self.sm = messaging.SubMaster(['carStateSP'])
+    self.stock_cruise_buttons = StockCruiseButtons(CP, CP_SP)
 
-  def update(self, CS: structs.CarState, events: Events):
+  def update(self, CS: structs.CarState, events: Events, enabled: bool = False):
     events_sp = EventsSP()
 
     self.sm.update(0)
@@ -47,6 +49,9 @@ class CarSpecificEventsSP:
           self.low_speed_alert = True
       if self.low_speed_alert:
         events.add(EventName.belowSteerSpeed)
+
+    elif self.CP.brand == 'hyundai':
+      self.stock_cruise_buttons.update(CS, events, enabled)
 
     elif self.CP.brand == 'toyota':
       if self.CP.openpilotLongitudinalControl:
