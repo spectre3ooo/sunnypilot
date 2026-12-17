@@ -3,9 +3,9 @@ from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 from openpilot.cereal import custom, log
 from openpilot.common.constants import CV
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.selfdrive.car.cruise import VCruiseHelper, V_CRUISE_INITIAL
+from openpilot.selfdrive.car.cruise import VCruiseHelper, V_CRUISE_INITIAL, V_CRUISE_MIN
 from openpilot.selfdrive.selfdrived.events import Events
-from openpilot.sunnypilot.selfdrive.car.stock_cruise_buttons import StockCruiseButtons, MAIN_ENGAGE_MIN_SPEED
+from openpilot.sunnypilot.selfdrive.car.stock_cruise_buttons import StockCruiseButtons
 
 EventName = log.OnroadEvent.EventName
 ButtonEvent = car.CarState.ButtonEvent
@@ -21,8 +21,8 @@ def make_cp(brand='hyundai', long=True, pcm_cruise=False, toggleable=True):
   return CP, CP_SP
 
 
-def make_cs(buttons=(), available=True, v_ego=SPEED, v_cruise=255.):
-  return car.CarState(vEgo=v_ego, vCruise=v_cruise, cruiseState={"available": available},
+def make_cs(buttons=(), available=True, v_ego=SPEED, v_cruise=255., standstill=False):
+  return car.CarState(vEgo=v_ego, vCruise=v_cruise, standstill=standstill, cruiseState={"available": available},
                       buttonEvents=[ButtonEvent(type=t, pressed=p) for t, p in buttons])
 
 
@@ -55,11 +55,13 @@ class TestStockCruiseButtons(OpenpilotTestCase):
     events = self.step(scb, make_cs([(ButtonType.mainCruise, True)], available=False), True)
     assert not events.has(EventName.buttonEnable)
 
-  def test_main_on_below_min_speed_only_arms(self):
-    for v_ego, engages in ((0., False), (MAIN_ENGAGE_MIN_SPEED - 0.1, False), (MAIN_ENGAGE_MIN_SPEED + 0.01, True)):
+  def test_main_on_engages_at_any_speed_but_a_stop(self):
+    # at a stop it only arms: engaging would set the minimum speed and drive off
+    for v_ego, standstill, engages in ((0., True, False), (2 * CV.MPH_TO_MS, False, True), (10 * CV.MPH_TO_MS, False, True),
+                                       (19 * CV.MPH_TO_MS, False, True), (SPEED, False, True)):
       scb = StockCruiseButtons(*make_cp())
-      self.step(scb, make_cs(available=False, v_ego=v_ego), False)
-      events = self.step(scb, make_cs([(ButtonType.mainCruise, True)], v_ego=v_ego), False)
+      self.step(scb, make_cs(available=False, v_ego=v_ego, standstill=standstill), False)
+      events = self.step(scb, make_cs([(ButtonType.mainCruise, True)], v_ego=v_ego, standstill=standstill), False)
       assert events.has(EventName.buttonEnable) == engages
 
   def test_cancel_while_engaged_pauses(self):
@@ -99,6 +101,26 @@ class TestStockCruiseButtons(OpenpilotTestCase):
 class TestCancelResumeSetSpeed(OpenpilotTestCase):
   def setup_method(self):
     self.v_cruise_helper = VCruiseHelper(car.CarParams(pcmCruise=False), custom.CarParamsSP(pcmCruiseSpeed=True))
+
+  @staticmethod
+  def engage(vch, v_ego, initial_speed=V_CRUISE_INITIAL, button=ButtonType.mainCruise):
+    vch.update_v_cruise(car.CarState(cruiseState={"available": True}), enabled=False, is_metric=False)
+    vch.initialize_v_cruise(car.CarState(vEgo=v_ego, buttonEvents=[ButtonEvent(type=button, pressed=True)]), initial_speed)
+    return vch.v_cruise_kph
+
+  def test_stock_cruise_sets_current_speed(self):
+    # not raised to the initial max speed (40 km/h by default, and never below it upstream)
+    for mph in (6, 15, 22, 45):
+      for button in (ButtonType.mainCruise, ButtonType.decelCruise):
+        for initial_speed in (V_CRUISE_INITIAL, 100):
+          v_cruise = self.engage(VCruiseHelper(*make_cp()), mph * CV.MPH_TO_MS, initial_speed, button)
+          assert round(v_cruise * CV.KPH_TO_MPH) == mph, (mph, button, initial_speed, v_cruise)
+    assert self.engage(VCruiseHelper(*make_cp()), 1 * CV.MPH_TO_MS) == V_CRUISE_MIN
+
+  def test_other_cars_keep_initial_speed(self):
+    for cp in (make_cp(brand='toyota'), make_cp(toggleable=False), make_cp(long=False)):
+      assert self.engage(VCruiseHelper(*cp), 15 * CV.MPH_TO_MS) == V_CRUISE_INITIAL
+      assert self.engage(VCruiseHelper(*cp), 30 * CV.MPH_TO_MS, initial_speed=100) == 100
 
   def test_cancel_resumes_remembered_speed(self):
     vch = self.v_cruise_helper

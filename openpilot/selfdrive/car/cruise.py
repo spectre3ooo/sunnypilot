@@ -4,6 +4,7 @@ import numpy as np
 from opendbc.car.structs import car
 from openpilot.common.constants import CV
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import VCruiseHelperSP
+from openpilot.sunnypilot.selfdrive.car.stock_cruise_buttons import stock_cruise_buttons_active
 
 
 # WARNING: this value was determined based on the model's training distribution,
@@ -37,6 +38,8 @@ class VCruiseHelper(VCruiseHelperSP):
     self.v_cruise_kph_last = 0
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
+    # like stock, engaging sets the current speed instead of at least the initial max speed
+    self.engage_at_current_speed = stock_cruise_buttons_active(CP, CP_SP)
 
   @property
   def v_cruise_initialized(self):
@@ -145,6 +148,8 @@ class VCruiseHelper(VCruiseHelperSP):
     # cancel resumes on cars where it is a pause/resume button (sunnypilot/selfdrive/car/stock_cruise_buttons.py)
     if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise, ButtonType.cancel) for b in CS.buttonEvents) and self.v_cruise_initialized:
       self.v_cruise_kph = self.v_cruise_kph_last
+    elif self.engage_at_current_speed:
+      self.v_cruise_kph = int(round(np.clip(CS.vEgo * CV.MS_TO_KPH, V_CRUISE_MIN, V_CRUISE_MAX)))
     else:
       self.v_cruise_kph = int(round(np.clip(max(CS.vEgo * CV.MS_TO_KPH, initial_speed), V_CRUISE_INITIAL, V_CRUISE_MAX)))
 

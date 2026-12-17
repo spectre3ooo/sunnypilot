@@ -7,30 +7,32 @@ See the LICENSE.md file in the root directory for more details.
 from opendbc.car import structs
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 from openpilot.cereal import log
-from openpilot.common.constants import CV
 from openpilot.selfdrive.selfdrived.events import Events
 
 EventName = log.OnroadEvent.EventName
 ButtonType = structs.CarState.ButtonEvent.Type
 
-# below this, main cruise only turns cruise on, as before; engaging at a stop or crawling would
-# set the initial cruise speed and drive off
-MAIN_ENGAGE_MIN_SPEED = 20 * CV.MPH_TO_MS
 V_CRUISE_UNSET = 255  # km/h, as in selfdrive/car/cruise.py
+
+
+def stock_cruise_buttons_active(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> bool:
+  return CP.brand == 'hyundai' and CP.openpilotLongitudinalControl and not CP.pcmCruise and \
+         bool(CP_SP.flags & HyundaiFlagsSP.LONGITUDINAL_MAIN_CRUISE_TOGGLEABLE)
 
 
 class StockCruiseButtons:
   """
   Hyundai openpilot longitudinal with a toggleable main cruise, made to act like stock:
-  - main cruise turning on engages at the current speed
+  - main cruise turning on engages at the current speed, at any speed but a stop (where it only turns cruise on:
+    engaging there would set the minimum speed and drive off)
+  - engaging sets the current speed, not the initial max speed (selfdrive/car/cruise.py)
   - cancel (pause/resume) pressed while disengaged resumes at the remembered set speed on release
 
   The panda safety enters controls on the same edges (hyundai_common_cruise_buttons_check).
   """
 
   def __init__(self, CP: structs.CarParams, CP_SP: structs.CarParamsSP):
-    self.active = CP.brand == 'hyundai' and CP.openpilotLongitudinalControl and not CP.pcmCruise and \
-                  bool(CP_SP.flags & HyundaiFlagsSP.LONGITUDINAL_MAIN_CRUISE_TOGGLEABLE)
+    self.active = stock_cruise_buttons_active(CP, CP_SP)
     self.available_prev = False
     self.cancel_resume = False
 
@@ -40,7 +42,7 @@ class StockCruiseButtons:
 
     main_on = CS.cruiseState.available and not self.available_prev and \
               any(be.type == ButtonType.mainCruise and be.pressed for be in CS.buttonEvents)
-    if main_on and CS.vEgo >= MAIN_ENGAGE_MIN_SPEED:
+    if main_on and not CS.standstill:
       events.add(EventName.buttonEnable)
 
     for be in CS.buttonEvents:
