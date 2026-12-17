@@ -171,6 +171,15 @@ def strip_zst_extension(fn: str) -> str:
   return fn
 
 
+# driver camera video never leaves the device: it is refused in upload requests (comma connect and sunnylink share
+# them), dropped from the upload queue and left out of video clips. Recording and driver monitoring are unchanged.
+DRIVER_CAMERA_FILES = ("dcamera.hevc",)
+
+
+def is_driver_camera(fn: str) -> bool:
+  return os.path.basename(strip_zst_extension(fn)) in DRIVER_CAMERA_FILES
+
+
 class AbortTransferException(Exception):
   pass
 
@@ -333,6 +342,11 @@ def upload_handler(end_event: threading.Event) -> None:
         with UploadQueueCache.lock:  # so a cache snapshot never saves it
           cur_upload_items[tid] = None
           cancelled_uploads.remove(item.id)
+        continue
+
+      if is_driver_camera(item.path):  # e.g. queued before the block and restored from the persisted queue
+        cloudlog.event("athena.upload_handler.driver_camera_refused", fn=item.path, error=True)
+        finish_upload(tid)
         continue
 
       # Remove item if too old
@@ -559,6 +573,10 @@ class VideoClips:
         time.sleep(1)
         continue
       clip = queued[0]
+      if is_driver_camera(clip.camera):  # requested before the block
+        with self._locked(), suppress(FileNotFoundError):
+          os.unlink(self._request_path(clip.filename))
+        continue
       temporary_path = os.path.join(self.clip_path, f".{clip.filename}")
       output_path = os.path.join(self.clip_path, clip.filename)
       try:
@@ -618,7 +636,7 @@ class VideoClips:
             continue
           with os.scandir(entry.path) as files:
             for camera in files:
-              if camera.is_file() and camera.name.endswith("camera.hevc"):
+              if camera.is_file() and camera.name.endswith("camera.hevc") and not is_driver_camera(camera.name):
                 cameras.setdefault(camera.name, []).append(int(segment))
     except OSError:
       return {}
@@ -641,6 +659,7 @@ class VideoClips:
     camera = clip["camera"]
     filename = clip["filename"]
     assert camera == os.path.basename(camera) and camera.endswith("camera.hevc"), "invalid camera filename"
+    assert not is_driver_camera(camera), "driver camera clips are disabled"
     assert filename == os.path.basename(filename), "invalid filename"
     request = self.Clip(route_name, camera, source_start_time, source_end_time, clip["bitrate"], clip["speedup"],
                         filename, datetime.now().timestamp())
@@ -710,6 +729,11 @@ def uploadFilesToUrls(files_data: list[UploadFileDict]) -> UploadFilesToUrlRespo
   items: list[UploadItemDict] = []
   failed: list[str] = []
   for file in files:
+    if is_driver_camera(file.fn):
+      cloudlog.event("athena.uploadFilesToUrls.driver_camera_refused", fn=file.fn, error=True)
+      failed.append(file.fn)
+      continue
+
     path_internal = os.path.join(Paths.log_root(), file.fn)
     path_external = os.path.join(Paths.log_root_external(), file.fn)
     if os.path.exists(path_internal) or os.path.exists(strip_zst_extension(path_internal)):

@@ -333,6 +333,45 @@ class TestAthenadMethods(OpenpilotTestCase):
     not_exists_resp = dispatcher["uploadFileToUrl"]("does_not_exist.zst", "http://localhost:1238", {})
     assert not_exists_resp == {'enqueued': 0, 'items': [], 'failed': ['does_not_exist.zst']}
 
+  def test_upload_driver_camera_refused(self, host):
+    # driver camera video never leaves the device, whoever asks for it
+    self._create_file('route--0/dcamera.hevc')
+    self._create_file('route--0/fcamera.hevc')
+    resp = dispatcher["uploadFilesToUrls"]([
+      {"fn": "route--0/dcamera.hevc", "url": f"{host}/dcamera.hevc", "headers": {}},
+      {"fn": "route--0/fcamera.hevc", "url": f"{host}/fcamera.hevc", "headers": {}},
+    ])
+    assert resp['enqueued'] == 1
+    assert resp['failed'] == ['route--0/dcamera.hevc']
+    assert resp['items'][0]['path'].endswith('fcamera.hevc')
+
+    resp = dispatcher["uploadFileToUrl"]("route--0/dcamera.hevc", f"{host}/dcamera.hevc", {})
+    assert resp == {'enqueued': 0, 'items': [], 'failed': ['route--0/dcamera.hevc']}
+    assert athenad.upload_queue.qsize() == 1
+
+  @with_upload_handler
+  def test_upload_handler_drops_driver_camera(self, mocker, host):
+    # e.g. queued before the block, and restored from the persisted queue
+    mock_put = mocker.patch('openpilot.system.athena.athenad.UPLOAD_SESS.put')
+    fn = self._create_file('route--0/dcamera.hevc')
+    item = athenad.UploadItem(path=fn, url=f"{host}/dcamera.hevc", headers={}, created_at=int(time.time()*1000), id='', allow_cellular=True)  # noqa: TID251
+    athenad.upload_queue.put_nowait(item)
+    self._wait_for_upload()
+    time.sleep(0.1)
+    assert athenad.upload_queue.qsize() == 0
+    mock_put.assert_not_called()
+
+  def test_video_clip_driver_camera_refused(self):
+    clips = athenad.VideoClips()
+    route = "0000000000000000|2021-03-29--13-32-47"
+    with self.assertRaises(AssertionError):
+      clips.createClip(route, 0, 60, {"camera": "dcamera.hevc", "filename": "a.mp4", "bitrate": 1, "speedup": 1})
+    assert clips._requests() == []
+
+    for camera in ("fcamera.hevc", "dcamera.hevc"):
+      self._create_file(f"2021-03-29--13-32-47--0/{camera}")
+    assert list(clips._available_ranges("2021-03-29--13-32-47")) == ["fcamera.hevc"]
+
   @with_upload_handler
   def test_upload_handler(self, host):
     fn = self._create_file('qlog.zst')
